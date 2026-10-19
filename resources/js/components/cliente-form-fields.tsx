@@ -48,8 +48,10 @@ interface Props {
     // ISP cliente sin planes propios: el plan (TV) lo asigna el sistema y el
     // campo no se muestra.
     planAutomatico?: boolean;
-    // Al crear en la ISP principal el documento es obligatorio.
+    // Ya no se usa: el documento no es obligatorio.
     documentoObligatorio?: boolean;
+    // Al crear no se pide el documento (se sube al editar el servicio).
+    ocultarDocumento?: boolean;
     // Qué se muestra: 'completo' (cliente nuevo: persona + servicio),
     // 'titular' (solo datos de la persona) o 'servicio' (solo el servicio).
     modo?: ModoFormulario;
@@ -70,7 +72,7 @@ export function ClienteFormFields({
     ispId = null,
     esIspCliente = false,
     planAutomatico = false,
-    documentoObligatorio = false,
+    ocultarDocumento = false,
     modo = 'completo',
 }: Props) {
     const verPersona = modo !== 'servicio';
@@ -296,13 +298,13 @@ export function ClienteFormFields({
                         </div>
                     </section>
 
-                    {/* --- Documento (solo ISP principal) --- */}
-                    {!esIspCliente && (
+                    {/* --- Documento (solo ISP principal y solo al editar) --- */}
+                    {!esIspCliente && !ocultarDocumento && (
                         <section className="space-y-4">
                             <h2 className="text-sm font-semibold text-muted-foreground uppercase">Documento</h2>
                             <div className="grid gap-2">
                                 <Label htmlFor="documento_digitalizado">
-                                    Documento digitalizado (PDF, JPG o PNG){documentoObligatorio ? '' : ' — opcional'}
+                                    Documento digitalizado (PDF, JPG o PNG) — opcional
                                 </Label>
                                 <Input
                                     id="documento_digitalizado"

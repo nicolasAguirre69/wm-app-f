@@ -113,12 +113,9 @@ class StoreClienteRequest extends FormRequest
             'fecha_instalacion' => ['nullable', 'date'],
             'dia_corte' => ['nullable', 'integer', 'between:1,31'],
 
-            // Documento: obligatorio en la ISP principal; en una ISP cliente no se
-            // pide. Si viene, debe ser PDF o imagen, máx 5 MB.
-            'documento_digitalizado' => [
-                $this->esIspCliente($ispId) ? 'nullable' : 'required',
-                'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120',
-            ],
+            // El documento NO se pide al crear: se sube después, al editar el
+            // servicio. Si llega, se ignora.
+            'documento_digitalizado' => ['exclude'],
 
             // Traslado: si el cliente ya existe en otra ISP, retirarlo allá.
             'trasladar' => ['nullable', 'boolean'],
@@ -166,9 +163,6 @@ class StoreClienteRequest extends FormRequest
             'codigo_cliente.unique' => 'Ya existe un servicio con ese código en esta ISP (puede ser uno eliminado). Use otro código.',
             'barrio_id.exists' => 'El barrio no es válido o no pertenece a la ciudad seleccionada.',
             'dia_corte.between' => 'El día de corte debe estar entre 1 y 31.',
-            'documento_digitalizado.required' => 'El documento digitalizado es obligatorio.',
-            'documento_digitalizado.mimes' => 'El documento debe ser PDF, JPG o PNG.',
-            'documento_digitalizado.max' => 'El documento no puede superar 5 MB.',
         ];
     }
 }

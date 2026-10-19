@@ -369,11 +369,27 @@ class MultiTenantTest extends TestCase
                 'direccion' => 'Calle 9',
                 'plan_id' => $p['plan']->id,
                 'estado_id' => $p['estado']->id,
+            ])
+            ->assertSessionHasNoErrors();
+
+        // Al crear no se pide documento: se sube después, al editar el servicio.
+        $cliente = Cliente::where('codigo_cliente', 'P-9')->firstOrFail();
+        $this->assertNull($cliente->documento);
+
+        $this->actingAs($p['user'])
+            ->post("/clientes/{$cliente->hashid}", [
+                '_method' => 'PUT',
+                'codigo_cliente' => 'P-9',
+                'ciudad_id' => $p['ciudad']->id,
+                'barrio_id' => $p['barrio']->id,
+                'direccion' => 'Calle 9',
+                'plan_id' => $p['plan']->id,
+                'estado_id' => $p['estado']->id,
                 'documento_digitalizado' => UploadedFile::fake()->createWithContent('contrato.pdf', '%PDF-1.4 prueba'),
             ])
             ->assertSessionHasNoErrors();
 
-        $cliente = Cliente::where('codigo_cliente', 'P-9')->firstOrFail();
+        $cliente->refresh();
 
         // Quedó en la base, no en el disco.
         $this->assertSame('%PDF-1.4 prueba', $cliente->documento->contenido);

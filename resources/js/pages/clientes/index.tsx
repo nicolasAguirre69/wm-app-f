@@ -1,3 +1,4 @@
+import { BusquedaAvanzada, describirCondicion, leerCondiciones, type Condicion } from '@/components/busqueda-avanzada';
 import { ClienteFormFields, type ClienteFormValues, type ModoFormulario } from '@/components/cliente-form-fields';
 import { NuevoTicketDialog, type PrioridadOpcion, type TipoFallaOpcion } from '@/components/nuevo-ticket-dialog';
 import { PagosDialog } from '@/components/pagos-dialog';
@@ -48,8 +49,10 @@ import {
     Pencil,
     Plus,
     Receipt,
+    SlidersHorizontal,
     Trash2,
     UserCog,
+    X,
 } from 'lucide-react';
 import { CSSProperties, FormEvent, FormEventHandler, Fragment, useState } from 'react';
 
@@ -64,6 +67,8 @@ interface Filtros {
     facturable?: string;
     estado?: string;
     puerto?: string;
+    // Búsqueda avanzada: JSON con las condiciones [{campo, operador, valor}].
+    avanzado?: string;
 }
 
 interface Props {
@@ -87,6 +92,8 @@ interface Props {
     tickets: { tiposFalla: TipoFallaOpcion[]; prioridades: PrioridadOpcion[] } | null;
     // Pagos y comprobantes: ISP cuyos servicios los manejan (null: sin permiso).
     pagos: { isps: number[] } | null;
+    // Búsqueda avanzada: tipos de plan (catálogo global).
+    tiposPlan: { id: number; nombre: string }[];
 }
 
 // Valores del formulario + campos de control: _method (PUT por POST, para
@@ -159,6 +166,7 @@ export default function ClientesIndex({
     muestraPuerto,
     tickets,
     pagos,
+    tiposPlan,
 }: Props) {
     const { can } = usePermissions();
     const { auth, flash } = usePage<SharedData>().props;
@@ -172,6 +180,18 @@ export default function ClientesIndex({
     const [pagosDe, setPagosDe] = useState<{ hashid: string; codigo: string; titular: string } | null>(null);
     const manejaPagos = (ispId: number) => pagos?.isps.includes(ispId) ?? false;
     const [search, setSearch] = useState(filtros.search ?? '');
+
+    // --- Búsqueda avanzada (campo + operador + valor) ---
+    const [avanzadaOpen, setAvanzadaOpen] = useState(false);
+    const condiciones = leerCondiciones(filtros.avanzado);
+    const catalogosAvanzada = {
+        barrios,
+        ciudades,
+        estados: Array.from(new Set(estados.map((e) => e.nombre))).sort(),
+        tiposPlan,
+    };
+    const aplicarAvanzada = (nuevas: Condicion[]) =>
+        navegarConFiltros('/clientes', { ...filtros, avanzado: nuevas.length ? JSON.stringify(nuevas) : undefined });
 
     // --- Filas desplegadas (titulares con sus servicios visibles) ---
     // Todas empiezan cerradas, también al buscar; se abren con la flecha.
@@ -386,6 +406,10 @@ export default function ClientesIndex({
         </button>
     );
 
+    // Las opciones del menu ⋯ abren modales: se abren DESPUÉS de que el menú
+    // termine de cerrarse, para que el cierre del menú no cierre el modal.
+    const despuesDelMenu = (accion: () => void) => window.setTimeout(accion, 0);
+
     // --- Acciones sobre un servicio ---
     const eliminar = (c: Cliente) => {
         if (confirm(`¿Eliminar el servicio "${c.codigo_cliente}"?`)) {
@@ -446,12 +470,12 @@ export default function ClientesIndex({
                     </div>
                 )}
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h1 className="text-xl font-semibold">Clientes</h1>
                         <p className="text-muted-foreground text-sm">Cada fila es un titular; despliéguela para ver sus servicios.</p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         {esSuperAdmin && (
                             <Button asChild variant="outline">
                                 <a href="/clientes/exportar-facturacion">
@@ -467,20 +491,26 @@ export default function ClientesIndex({
                     </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                    <form onSubmit={buscar} className="flex gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                    <form onSubmit={buscar} className="flex w-full gap-2 sm:w-auto">
                         <Input
                             placeholder="Buscar por identificación, nombre, teléfono, correo o código de servicio..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="w-96 max-w-full"
+                            className="min-w-0 flex-1 sm:w-96 sm:flex-none"
                         />
                         <Button type="submit" variant="secondary">Buscar</Button>
                     </form>
 
+                    {/* Búsqueda avanzada: varias condiciones campo + operador + valor. */}
+                    <Button type="button" variant={condiciones.length ? 'default' : 'outline'} className="w-full sm:w-auto" onClick={() => setAvanzadaOpen(true)}>
+                        <SlidersHorizontal className="size-4" /> Búsqueda avanzada
+                        {condiciones.length > 0 && <span className="bg-background/20 rounded-full px-1.5 text-xs">{condiciones.length}</span>}
+                    </Button>
+
                     {esSuperAdmin && isps && (
                         <Select value={filtros.isp_id ?? TODOS} onValueChange={(v) => filtrar('isp_id', v)}>
-                            <SelectTrigger className="w-48"><SelectValue placeholder="ISP" /></SelectTrigger>
+                            <SelectTrigger className="w-full sm:w-48"><SelectValue placeholder="ISP" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value={TODOS}>Todas las ISP</SelectItem>
                                 {isps.map((isp) => (
@@ -492,7 +522,7 @@ export default function ClientesIndex({
 
                     {/* Filtro por estado del servicio. */}
                     <Select value={filtros.estado ?? TODOS} onValueChange={(v) => filtrar('estado', v)}>
-                        <SelectTrigger className="w-48"><SelectValue placeholder="Estado" /></SelectTrigger>
+                        <SelectTrigger className="w-full sm:w-48"><SelectValue placeholder="Estado" /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value={TODOS}>Todos los estados</SelectItem>
                             {estadosFiltro.map((e) => (
@@ -504,7 +534,7 @@ export default function ClientesIndex({
                     {/* Filtro de puerto alquilado: Super Admin e ISP principal. */}
                     {muestraPuerto && (
                         <Select value={filtros.puerto ?? TODOS} onValueChange={(v) => filtrar('puerto', v)}>
-                            <SelectTrigger className="w-48"><SelectValue placeholder="Puerto" /></SelectTrigger>
+                            <SelectTrigger className="w-full sm:w-48"><SelectValue placeholder="Puerto" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value={TODOS}>Todos los puertos</SelectItem>
                                 <SelectItem value="1">Puerto alquilado</SelectItem>
@@ -516,7 +546,7 @@ export default function ClientesIndex({
                     {/* Filtro de facturable: EXCLUSIVO del Super Admin. */}
                     {esSuperAdmin && (
                         <Select value={filtros.facturable ?? TODOS} onValueChange={(v) => filtrar('facturable', v)}>
-                            <SelectTrigger className="w-44"><SelectValue placeholder="Facturable" /></SelectTrigger>
+                            <SelectTrigger className="w-full sm:w-44"><SelectValue placeholder="Facturable" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value={TODOS}>Todos</SelectItem>
                                 <SelectItem value="1">Facturables</SelectItem>
@@ -525,12 +555,39 @@ export default function ClientesIndex({
                         </Select>
                     )}
 
-                    {(filtros.search || filtros.isp_id || filtros.facturable || filtros.estado || filtros.puerto) && (
+                    {(filtros.search || filtros.isp_id || filtros.facturable || filtros.estado || filtros.puerto || filtros.avanzado) && (
                         <Button type="button" variant="ghost" onClick={() => { setSearch(''); navegar({}); }}>
                             Limpiar filtros
                         </Button>
                     )}
                 </div>
+
+                {/* Condiciones activas de la búsqueda avanzada (clic en la X para quitar una). */}
+                {condiciones.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                        {condiciones.map((c, i) => (
+                            <span key={i} className="bg-primary/10 text-primary inline-flex max-w-full items-center gap-1 rounded-full border border-current/20 py-1 pr-1 pl-3 text-xs">
+                                <span className="truncate">{describirCondicion(c, catalogosAvanzada)}</span>
+                                <button
+                                    type="button"
+                                    className="hover:bg-primary/20 rounded-full p-0.5"
+                                    title="Quitar condición"
+                                    onClick={() => aplicarAvanzada(condiciones.filter((_, j) => j !== i))}
+                                >
+                                    <X className="size-3" />
+                                </button>
+                            </span>
+                        ))}
+                    </div>
+                )}
+
+                <BusquedaAvanzada
+                    open={avanzadaOpen}
+                    onOpenChange={setAvanzadaOpen}
+                    condiciones={condiciones}
+                    onAplicar={aplicarAvanzada}
+                    {...catalogosAvanzada}
+                />
 
                 {/* Totales según el filtro aplicado (Super Admin). */}
                 {esSuperAdmin && (
@@ -634,8 +691,8 @@ export default function ClientesIndex({
                                             {/* --- Desplegable: servicios a nombre del titular --- */}
                                             {abierto && (
                                                 <TableRow className="hover:bg-transparent">
-                                                    <TableCell colSpan={columnas} className="bg-muted/40 dark:bg-muted/60 p-4">
-                                                        <div className="mb-3 flex items-center justify-between">
+                                                    <TableCell colSpan={columnas} className="bg-muted/40 dark:bg-muted/60 p-2 sm:p-4">
+                                                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                                                             <h3 className="text-sm font-semibold">
                                                                 Servicio{titular.clientes.length === 1 ? '' : 's'} de {nombreCompleto(titular)}
                                                             </h3>
@@ -760,17 +817,17 @@ export default function ClientesIndex({
                                                                                                     </a>
                                                                                                 </DropdownMenuItem>
                                                                                             )}
-                                                                                            <DropdownMenuItem onSelect={() => abrirComentarios(servicio)}>
+                                                                                            <DropdownMenuItem onSelect={() => despuesDelMenu(() => abrirComentarios(servicio))}>
                                                                                                 <MessageSquare className="size-4" /> Comentarios
                                                                                             </DropdownMenuItem>
                                                                                             {manejaPagos(servicio.isp_id) && (
                                                                                                 <DropdownMenuItem
-                                                                                                    onSelect={() =>
+                                                                                                    onSelect={() => despuesDelMenu(() =>
                                                                                                         setPagosDe({
                                                                                                             hashid: servicio.hashid,
                                                                                                             codigo: servicio.codigo_cliente,
                                                                                                             titular: nombreCompleto(titular),
-                                                                                                        })
+                                                                                                        }))
                                                                                                     }
                                                                                                 >
                                                                                                     <Receipt className="size-4" /> Pagos y comprobantes
@@ -778,20 +835,20 @@ export default function ClientesIndex({
                                                                                             )}
                                                                                             {tiposFallaDe(servicio.isp_id).length > 0 && (
                                                                                                 <DropdownMenuItem
-                                                                                                    onSelect={() =>
+                                                                                                    onSelect={() => despuesDelMenu(() =>
                                                                                                         setTicketDe({
                                                                                                             hashid: servicio.hashid,
                                                                                                             codigo: servicio.codigo_cliente,
                                                                                                             titular: nombreCompleto(titular),
                                                                                                             isp_id: servicio.isp_id,
-                                                                                                        })
+                                                                                                        }))
                                                                                                     }
                                                                                                 >
                                                                                                     <LifeBuoy className="size-4" /> Nuevo ticket de soporte
                                                                                                 </DropdownMenuItem>
                                                                                             )}
                                                                                             {can('clientes.editar') && (
-                                                                                                <DropdownMenuItem onSelect={() => abrirEditarServicio(titular, servicio)}>
+                                                                                                <DropdownMenuItem onSelect={() => despuesDelMenu(() => abrirEditarServicio(titular, servicio))}>
                                                                                                     <Pencil className="size-4" /> Editar servicio
                                                                                                 </DropdownMenuItem>
                                                                                             )}
@@ -799,7 +856,7 @@ export default function ClientesIndex({
                                                                                                 <>
                                                                                                     <DropdownMenuSeparator />
                                                                                                     <DropdownMenuItem
-                                                                                                        onSelect={() => eliminar(servicio)}
+                                                                                                        onSelect={() => despuesDelMenu(() => eliminar(servicio))}
                                                                                                         className="text-destructive focus:text-destructive"
                                                                                                     >
                                                                                                         <Trash2 className="text-destructive size-4" /> Eliminar servicio
@@ -826,7 +883,7 @@ export default function ClientesIndex({
                     </Table>
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-muted-foreground text-sm">
                         {titulares.total} {titulares.total === 1 ? 'titular' : 'titulares'} en total
                     </p>
@@ -857,7 +914,7 @@ export default function ClientesIndex({
                             ispId={ispFormulario}
                             esIspCliente={esIspCliente}
                             planAutomatico={planAutomatico}
-                            documentoObligatorio={creandoServicio && !esIspCliente}
+                            ocultarDocumento={creandoServicio}
                             modo={modo}
                         />
                         {mergedErrors.titular && <p className="text-destructive text-sm">{mergedErrors.titular}</p>}

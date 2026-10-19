@@ -90,6 +90,7 @@ export default function ClienteCreate({ ciudades, barrios, planes, estados, tipo
                         estados={estados}
                         tiposIdentificacion={tiposIdentificacion}
                         tiposContribuyente={tiposContribuyente}
+                        ocultarDocumento
                     />
 
                     <div className="flex gap-2">

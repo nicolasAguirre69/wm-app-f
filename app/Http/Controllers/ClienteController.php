@@ -36,7 +36,7 @@ class ClienteController extends Controller
         $this->authorize('viewAny', Cliente::class);
 
         // Los filtros llegan empaquetados en el parámetro opaco ?f= (base64).
-        $filtros = $this->filtrosDe($request, ['search', 'sort', 'direction', 'isp_id', 'facturable', 'estado', 'puerto']);
+        $filtros = $this->filtrosDe($request, ['search', 'sort', 'direction', 'isp_id', 'facturable', 'estado', 'puerto', 'avanzado']);
 
         // Lista de titulares (personas), cada uno con sus servicios.
         ['titulares' => $titulares, 'totalServicios' => $totalServicios] = $this->clienteService->listar($filtros);
@@ -147,9 +147,10 @@ class ClienteController extends Controller
     {
         $this->authorize('create', Cliente::class);
 
+        // El documento se sube al editar el servicio, no al crearlo.
         $this->clienteService->crear(
             $request->validated(),
-            $request->file('documento_digitalizado'),
+            null,
             $request->boolean('trasladar'),
             $request->titular(),
         );
@@ -390,6 +391,8 @@ class ClienteController extends Controller
                 ->orWhere('categoria', \App\Enums\CategoriaIsp::GestionCompleta->value)->pluck('id')->map(fn ($id) => (int) $id),
             'tiposIdentificacion' => TipoIdentificacion::opciones(),
             'tiposContribuyente' => TipoContribuyente::opciones(),
+            // Búsqueda avanzada: tipos de plan (catálogo global).
+            'tiposPlan' => \App\Models\TipoPlan::orderBy('nombre')->get(['id', 'nombre']),
         ];
     }
 }

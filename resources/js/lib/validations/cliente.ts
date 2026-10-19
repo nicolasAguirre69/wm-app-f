@@ -9,8 +9,8 @@ const telefonoValido = (v: string) => /^\d{7,11}$/.test(v.replace(/\D/g, ''));
 /**
  * Esquema de validación del formulario de cliente.
  *
- * @param esCreacion  Al crear en la ISP principal el documento es obligatorio;
- *                    al editar es opcional (se conserva el actual).
+ * @param esCreacion  Se conserva por compatibilidad: el documento ya no se pide
+ *                    al crear (se sube al editar el servicio).
  * @param planAutomatico  ISP cliente sin planes propios: el plan (TV) lo asigna el sistema.
  * @param esIspCliente  ISP cliente: no se
  *                      pide documento.
@@ -23,7 +23,8 @@ export function clienteSchema(
     modo: 'completo' | 'titular' | 'servicio' = 'completo',
     planAutomatico = esIspCliente,
 ) {
-    const documentoObligatorio = esCreacion && !esIspCliente;
+    // El documento ya no se pide al crear: se sube al editar el servicio.
+    void esCreacion;
 
     // Datos de la PERSONA (titular).
     const persona = {
@@ -62,10 +63,8 @@ export function clienteSchema(
 
         dia_corte: z.string().optional().refine((v) => !v || (Number(v) >= 1 && Number(v) <= 31), 'El día de corte debe estar entre 1 y 31.'),
 
-        // Documento: obligatorio al crear en la ISP principal; si no, opcional.
-        documento_digitalizado: documentoObligatorio
-            ? z.instanceof(File, { message: requerido('El documento digitalizado') })
-            : z.instanceof(File).nullable().optional(),
+        // Documento: siempre opcional (solo se sube al editar el servicio).
+        documento_digitalizado: z.instanceof(File).nullable().optional(),
     };
 
     if (modo === 'servicio') {

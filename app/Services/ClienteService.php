@@ -36,7 +36,14 @@ class ClienteService
         // Filtro que deben cumplir los servicios (estado / facturable). Sin tipos
         // en los parámetros: se usa con Builder (whereHas/withCount) y con la
         // relación (carga de los servicios).
-        $filtroServicio = function ($q) use ($filtros): void {
+        // Búsqueda avanzada: condiciones "campo + operador + valor" (todas deben
+        // cumplirse). Unas aplican al servicio y otras a la persona.
+        [$condServicio, $condTitular] = $this->condicionesAvanzadas($filtros['avanzado'] ?? null);
+
+        $filtroServicio = function ($q) use ($filtros, $condServicio): void {
+            foreach ($condServicio as $condicion) {
+                $this->aplicarCondicionServicio($q, $condicion);
+            }
             if (isset($filtros['facturable']) && $filtros['facturable'] !== '') {
                 $q->where('facturable', $filtros['facturable'] === '1');
             }
@@ -87,6 +94,12 @@ class ClienteService
                     });
                 }
             })
+            // Búsqueda avanzada sobre los datos de la persona.
+            ->when($condTitular !== [], function (Builder $q) use ($condTitular) {
+                foreach ($condTitular as $condicion) {
+                    $this->aplicarCondicion($q, $condicion['columna'], $condicion['operador'], $condicion['valor'], $condicion['tipo']);
+                }
+            })
             // Filtro por ISP (solo tiene efecto para el Super Admin, cuyo
             // Global Scope está desactivado; un usuario normal ya está acotado).
             ->when(
@@ -113,6 +126,137 @@ class ClienteService
         }
 
         return ['titulares' => $paginador, 'totalServicios' => $totalServicios];
+    }
+
+    /**
+     * Campos de la búsqueda avanzada (whitelist). 'nivel' indica si el campo es
+     * del servicio (clientes) o de la persona (titulares).
+     */
+    private const CAMPOS_AVANZADOS = [
+        'codigo' => ['nivel' => 'servicio', 'columna' => 'codigo_cliente', 'tipo' => 'texto'],
+        'barrio' => ['nivel' => 'servicio', 'columna' => 'barrio_id', 'tipo' => 'id'],
+        'estado' => ['nivel' => 'servicio', 'columna' => 'estado', 'tipo' => 'relacion'],
+        'tipo_plan' => ['nivel' => 'servicio', 'columna' => 'tipo_plan', 'tipo' => 'relacion'],
+        'direccion' => ['nivel' => 'servicio', 'columna' => 'direccion', 'tipo' => 'texto'],
+        'fecha_instalacion' => ['nivel' => 'servicio', 'columna' => 'fecha_instalacion', 'tipo' => 'fecha'],
+        'dia_corte' => ['nivel' => 'servicio', 'columna' => 'dia_corte', 'tipo' => 'numero'],
+        'identificacion' => ['nivel' => 'titular', 'columna' => 'identificacion', 'tipo' => 'texto'],
+        'nombre' => ['nivel' => 'titular', 'columna' => 'primer_nombre', 'tipo' => 'texto'],
+        'apellido' => ['nivel' => 'titular', 'columna' => 'primer_apellido', 'tipo' => 'texto'],
+        'telefono_1' => ['nivel' => 'titular', 'columna' => 'telefono_1', 'tipo' => 'texto'],
+        'telefono_2' => ['nivel' => 'titular', 'columna' => 'telefono_2', 'tipo' => 'texto'],
+    ];
+
+    /** Operadores permitidos según el tipo de campo. */
+    private const OPERADORES = [
+        'texto' => ['contiene', 'igual', 'empieza', 'termina', 'distinto'],
+        'id' => ['igual', 'distinto'],
+        'relacion' => ['igual', 'distinto'],
+        'fecha' => ['igual', 'desde', 'hasta', 'distinto'],
+        'numero' => ['igual', 'desde', 'hasta', 'distinto'],
+    ];
+
+    /**
+     * Lee las condiciones de la búsqueda avanzada (JSON en el filtro
+     * 'avanzado') y descarta todo lo que no esté en la whitelist.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    private function condicionesAvanzadas(?string $json): array
+    {
+        $lista = $json ? json_decode($json, true) : null;
+        $servicio = [];
+        $titular = [];
+
+        foreach (array_slice(is_array($lista) ? $lista : [], 0, 10) as $c) {
+            $campo = self::CAMPOS_AVANZADOS[$c['campo'] ?? ''] ?? null;
+            $valor = is_scalar($c['valor'] ?? null) ? trim((string) $c['valor']) : '';
+
+            if (! $campo || $valor === '' || mb_strlen($valor) > 100) {
+                continue;
+            }
+
+            $operador = in_array($c['operador'] ?? '', self::OPERADORES[$campo['tipo']], true)
+                ? $c['operador']
+                : self::OPERADORES[$campo['tipo']][0];
+
+            $condicion = [...$campo, 'operador' => $operador, 'valor' => $valor];
+
+            if ($campo['nivel'] === 'servicio') {
+                $servicio[] = $condicion;
+            } else {
+                $titular[] = $condicion;
+            }
+        }
+
+        return [$servicio, $titular];
+    }
+
+    /**
+     * @param  array<string, mixed>  $c
+     */
+    private function aplicarCondicionServicio($q, array $c): void
+    {
+        $negar = $c['operador'] === 'distinto';
+
+        match ($c['columna']) {
+            // Estado por nombre (igual en todas las ISP: "Activo", "Retirado"...).
+            'estado' => $negar
+                ? $q->whereDoesntHave('estado', fn ($e) => $e->where('nombre', $c['valor']))
+                : $q->whereHas('estado', fn ($e) => $e->where('nombre', $c['valor'])),
+            // Tipo de plan (Hogar, Empresarial...): catálogo global.
+            'tipo_plan' => $negar
+                ? $q->whereDoesntHave('plan', fn ($p) => $p->where('tipo_plan_id', (int) $c['valor']))
+                : $q->whereHas('plan', fn ($p) => $p->where('tipo_plan_id', (int) $c['valor'])),
+            default => $this->aplicarCondicion($q, $c['columna'], $c['operador'], $c['valor'], $c['tipo']),
+        };
+    }
+
+    /**
+     * Aplica "columna operador valor" con parámetros enlazados (sin SQL crudo
+     * del usuario: la columna viene de la whitelist).
+     */
+    private function aplicarCondicion($q, string $columna, string $operador, string $valor, string $tipo): void
+    {
+        if ($tipo === 'fecha') {
+            if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $valor)) {
+                return;
+            }
+            match ($operador) {
+                'desde' => $q->whereDate($columna, '>=', $valor),
+                'hasta' => $q->whereDate($columna, '<=', $valor),
+                'distinto' => $q->where(fn ($w) => $w->whereNull($columna)->orWhereDate($columna, '!=', $valor)),
+                default => $q->whereDate($columna, $valor),
+            };
+
+            return;
+        }
+
+        if ($tipo === 'numero' || $tipo === 'id') {
+            if (! ctype_digit($valor)) {
+                return;
+            }
+            $numero = (int) $valor;
+            match ($operador) {
+                'desde' => $q->where($columna, '>=', $numero),
+                'hasta' => $q->where($columna, '<=', $numero),
+                'distinto' => $q->where(fn ($w) => $w->whereNull($columna)->orWhere($columna, '!=', $numero)),
+                default => $q->where($columna, $numero),
+            };
+
+            return;
+        }
+
+        // Texto: los comodines que escriba el usuario se toman literales.
+        $texto = addcslashes($valor, '%_\\');
+
+        match ($operador) {
+            'igual' => $q->where($columna, $valor),
+            'empieza' => $q->where($columna, 'like', $texto.'%'),
+            'termina' => $q->where($columna, 'like', '%'.$texto),
+            'distinto' => $q->where(fn ($w) => $w->whereNull($columna)->orWhere($columna, 'not like', '%'.$texto.'%')),
+            default => $q->where($columna, 'like', '%'.$texto.'%'),
+        };
     }
 
     /**
