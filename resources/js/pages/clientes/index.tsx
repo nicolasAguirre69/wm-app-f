@@ -38,8 +38,10 @@ import {
     ArrowDown,
     ArrowUp,
     ArrowUpDown,
+    Check,
     ChevronDown,
     ChevronRight,
+    Copy,
     Download,
     FileText,
     Filter,
@@ -54,7 +56,7 @@ import {
     UserCog,
     X,
 } from 'lucide-react';
-import { CSSProperties, FormEvent, FormEventHandler, Fragment, useState } from 'react';
+import { CSSProperties, FormEvent, FormEventHandler, Fragment, useRef, useState } from 'react';
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Clientes', href: '/clientes' }];
 const TODOS = 'todos';
@@ -142,6 +144,78 @@ const nombrePlan = (c: Cliente) => {
 };
 // Documento digitalizado del servicio: se sirve desde la base, con permiso.
 const urlDocumento = (c: Cliente) => `/clientes/${c.hashid}/documento`;
+
+// Texto con los datos del cliente y del servicio, listo para pegar
+// (WhatsApp, correo, etc.). Las líneas sin dato no se incluyen.
+const textoServicio = (t: Titular, c: Cliente) =>
+    [
+        ['Cliente', nombreCompleto(t)],
+        ['Documento', [t.tipo_identificacion, t.identificacion].filter(Boolean).join(' ')],
+        ['Teléfono', [t.telefono_1, t.telefono_2].filter(Boolean).join(' / ')],
+        ['Correo', t.correo],
+        ['Código', c.codigo_cliente],
+        ['Estado', c.estado?.nombre],
+        ['Dirección', c.direccion],
+        ['Barrio', c.barrio?.nombre],
+        ['Ciudad', c.barrio?.ciudad?.nombre],
+        ['Plan', nombrePlan(c) !== '—' ? nombrePlan(c) : null],
+        ['Valor', c.plan?.valor != null ? formatearValor(c.plan.valor) : null],
+        ['Día de pago', c.dia_corte],
+        ['Instalación', c.fecha_instalacion ? c.fecha_instalacion.slice(0, 10) : null],
+    ]
+        .filter(([, valor]) => valor != null && String(valor).trim() !== '')
+        .map(([etiqueta, valor]) => `${etiqueta}: ${valor}`)
+        .join('\n');
+
+// Copia al portapapeles. navigator.clipboard solo existe en HTTPS o
+// localhost; si no está, se usa el método antiguo con un textarea oculto.
+async function copiarTexto(texto: string): Promise<boolean> {
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(texto);
+            return true;
+        }
+    } catch {
+        // Sigue con el método alterno.
+    }
+    const area = document.createElement('textarea');
+    area.value = texto;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+}
+
+// Botón con ícono para copiar los datos del servicio. Muestra un ✓ unos
+// segundos para confirmar que se copió.
+function CopiarServicio({ titular, servicio }: { titular: Titular; servicio: Cliente }) {
+    const [copiado, setCopiado] = useState(false);
+    const temporizador = useRef<number | undefined>(undefined);
+
+    const copiar = async () => {
+        if (await copiarTexto(textoServicio(titular, servicio))) {
+            setCopiado(true);
+            window.clearTimeout(temporizador.current);
+            temporizador.current = window.setTimeout(() => setCopiado(false), 2000);
+        }
+    };
+
+    return (
+        <Button
+            variant="ghost"
+            size="icon"
+            onClick={copiar}
+            title={copiado ? 'Datos copiados' : 'Copiar datos del cliente'}
+            aria-label="Copiar datos del cliente"
+        >
+            {copiado ? <Check className="size-4 text-green-600" /> : <Copy className="size-4" />}
+        </Button>
+    );
+}
 
 // Las peticiones que cambian algo conservan el estado de la página (filas
 // desplegadas, scroll) al volver.
@@ -717,7 +791,7 @@ export default function ClientesIndex({
                                                                         <TableHead className="text-center">Día de pago</TableHead>
                                                                         <TableHead>Instalación</TableHead>
                                                                         {esSuperAdmin && <TableHead>Facturable</TableHead>}
-                                                                        <TableHead className="w-16 text-right">Acciones</TableHead>
+                                                                        <TableHead className="w-24 text-right">Acciones</TableHead>
                                                                     </TableRow>
                                                                 </TableHeader>
                                                                 <TableBody>
@@ -798,6 +872,8 @@ export default function ClientesIndex({
                                                                                     </TableCell>
                                                                                 )}
                                                                                 <TableCell className="text-right">
+                                                                                    <div className="flex items-center justify-end">
+                                                                                    <CopiarServicio titular={titular} servicio={servicio} />
                                                                                     {/* Opciones del servicio en un menú desplegable. modal={false}: así
                                                                                         los modales que abre (comentarios, ticket, editar) no quedan bloqueados. */}
                                                                                     <DropdownMenu modal={false}>
@@ -865,6 +941,7 @@ export default function ClientesIndex({
                                                                                             )}
                                                                                         </DropdownMenuContent>
                                                                                     </DropdownMenu>
+                                                                                    </div>
                                                                                 </TableCell>
                                                                             </TableRow>
                                                                         );
