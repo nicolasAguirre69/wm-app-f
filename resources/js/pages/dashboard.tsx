@@ -87,11 +87,21 @@ function Crecimiento({ datos }: { datos: MesStat[] }) {
                 <TrendingUp className="text-muted-foreground size-4" />
             </CardHeader>
             <CardContent>
-                <div className="flex h-40 items-end gap-2">
+                {/* Cada columna ocupa toda la altura (h-40) y la barra se mide
+                    contra su "pista" (flex-1, relative): así el % de altura
+                    tiene una referencia fija. Antes el % se calculaba contra
+                    un contenedor de altura automática y todas las barras
+                    quedaban iguales. */}
+                <div className="flex h-40 gap-2">
                     {datos.map((m) => (
-                        <div key={m.mes} className="flex flex-1 flex-col items-center gap-1">
+                        <div key={m.mes} className="flex h-full flex-1 flex-col items-center gap-1" title={`${m.mes}: ${m.total}`}>
                             <span className="text-muted-foreground text-xs">{m.total}</span>
-                            <div className="bg-primary w-full rounded-t transition-all" style={{ height: `${(m.total / maxMes) * 100}%`, minHeight: m.total > 0 ? '4px' : '0' }} />
+                            <div className="relative w-full flex-1">
+                                <div
+                                    className="bg-primary absolute inset-x-0 bottom-0 rounded-t transition-all"
+                                    style={{ height: `${(m.total / maxMes) * 100}%`, minHeight: m.total > 0 ? '4px' : '0' }}
+                                />
+                            </div>
                             <span className="text-muted-foreground text-[10px]">{m.mes}</span>
                         </div>
                     ))}
