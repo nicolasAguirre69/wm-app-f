@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\TipoIdentificacion;
 use App\Models\Barrio;
+use App\Models\Ciudad;
 use App\Models\Cliente;
 use App\Models\EstadoCliente;
 use App\Models\Isp;
@@ -25,8 +26,13 @@ use Illuminate\Support\Str;
  *   - Cada fila del archivo es un servicio: si una persona aparece 2 veces,
  *     debe tener 2 servicios (se crea el que falte); si tiene más servicios que
  *     filas, los sobrantes se retiran.
- *   - Servicio activo de una persona que NO está en el archivo -> Retirado.
+ *   - Servicio activo de una persona que NO está en el archivo -> Retirado
+ *     (salvo "retirar_ausentes": false en el JSON: entonces se dejan como están).
  *   - Estado Activo  -> facturable; Retirado -> no facturable.
+ *   - Si la fila trae "fecha_instalacion" (AAAA-MM-DD), se guarda.
+ *   - Con "crear_barrios": true en el JSON, los barrios que no existan en la
+ *     ISP se crean (en la ciudad donde la ISP tiene más barrios, o en la que
+ *     diga "ciudad" en el JSON, p. ej. si la ISP aún no tiene barrios).
  *
  * Por defecto solo MUESTRA lo que haría. Con --aplicar escribe los cambios
  * (todo en una transacción: o se aplica completo o nada).
@@ -60,6 +66,14 @@ class SincronizarClientesIsp extends Command
 
     private int $ultimoCodigo = 0;
 
+    /** Crear los barrios que no existan (opción "crear_barrios" del JSON). */
+    private bool $crearBarrios = false;
+
+    /** Retirar a quienes no están en el archivo (opción "retirar_ausentes", por defecto sí). */
+    private bool $retirarAusentes = true;
+
+    private ?int $ciudadBarriosNuevos = null;
+
     /** @var list<array{accion: string, codigo: string, identificacion: string, detalle: string}> */
     private array $plan = [];
 
@@ -87,6 +101,22 @@ class SincronizarClientesIsp extends Command
 
         if (! $this->cargarCatalogos($datos['isp'])) {
             return self::FAILURE;
+        }
+
+        $this->crearBarrios = (bool) ($datos['crear_barrios'] ?? false);
+        $this->retirarAusentes = (bool) ($datos['retirar_ausentes'] ?? true);
+
+        if (! empty($datos['ciudad'])) {
+            $clave = $this->normalizarTexto((string) $datos['ciudad']);
+            $ciudad = Ciudad::all()->first(fn (Ciudad $c) => $this->normalizarTexto($c->nombre) === $clave);
+
+            if (! $ciudad) {
+                $this->error("No existe la ciudad \"{$datos['ciudad']}\".");
+
+                return self::FAILURE;
+            }
+
+            $this->ciudadBarriosNuevos = $ciudad->id;
         }
 
         $aplicar = (bool) $this->option('aplicar');
@@ -137,9 +167,12 @@ class SincronizarClientesIsp extends Command
         $this->estadoRetirado = (int) $estados['Retirado'];
         $this->planTv = $isp->planTv()->id;
 
-        foreach (Barrio::withoutGlobalScope(IspScope::class)->where('isp_id', $isp->id)->get() as $barrio) {
+        $barrios = Barrio::withoutGlobalScope(IspScope::class)->where('isp_id', $isp->id)->get();
+        foreach ($barrios as $barrio) {
             $this->barrios[$this->normalizarTexto($barrio->nombre)] = $barrio;
         }
+        // Ciudad para los barrios nuevos: donde la ISP tiene más barrios.
+        $this->ciudadBarriosNuevos = $barrios->countBy('ciudad_id')->sortDesc()->keys()->first();
 
         // Último código TV-NNNN de la ISP (incluye eliminados: el código no se repite).
         $this->ultimoCodigo = (int) Cliente::withoutGlobalScopes()
@@ -184,8 +217,17 @@ class SincronizarClientesIsp extends Command
             $this->sincronizarServicios($titular, $grupo->values());
         }
 
-        // Personas con servicio activo que ya no están en el archivo -> Retirado.
+        // Personas con servicio activo que ya no están en el archivo -> Retirado
+        // (o se dejan como están, con "retirar_ausentes": false).
         foreach ($titulares as $idNorm => $titular) {
+            if (! $this->retirarAusentes) {
+                if (! isset($vistos[$idNorm])) {
+                    $this->registrar('sin cambios (no está en el archivo)', '', $titular->identificacion, '');
+                }
+
+                continue;
+            }
+
             if (isset($vistos[$idNorm])) {
                 continue;
             }
@@ -396,6 +438,14 @@ class SincronizarClientesIsp extends Command
             $datos['motivo_no_facturable'] = null;
         }
 
+        // Fecha de instalación (solo si viene una fecha válida AAAA-MM-DD).
+        $fecha = (string) ($fila['fecha_instalacion'] ?? '');
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha) && checkdate((int) substr($fecha, 5, 2), (int) substr($fecha, 8, 2), (int) substr($fecha, 0, 4))) {
+            if ($actual?->fecha_instalacion?->format('Y-m-d') !== $fecha) {
+                $datos['fecha_instalacion'] = $fecha;
+            }
+        }
+
         $barrio = $this->barrio($fila['barrio'] ?? null);
         if ($barrio) {
             $datos['barrio_id'] = $barrio->id;
@@ -414,7 +464,23 @@ class SincronizarClientesIsp extends Command
         $clave = $this->normalizarTexto((string) $nombre);
         $clave = self::ALIAS_BARRIOS[$clave] ?? $clave;
 
-        return $this->barrios[$clave] ?? null;
+        if (isset($this->barrios[$clave]) || $clave === '' || ! $this->crearBarrios || ! $this->ciudadBarriosNuevos) {
+            return $this->barrios[$clave] ?? null;
+        }
+
+        // Barrio nuevo en la ISP (opción "crear_barrios").
+        $nombreLimpio = preg_replace('/\s+/', ' ', trim((string) $nombre));
+        $barrio = new Barrio([
+            'nombre' => Str::title($nombreLimpio),
+            'ciudad_id' => $this->ciudadBarriosNuevos,
+            'prefijo' => Str::upper(Str::substr(Str::ascii(str_replace(' ', '', $nombreLimpio)), 0, 3)),
+        ]);
+        $barrio->isp_id = $this->isp->id;
+        $barrio->save();
+
+        $this->registrar('crear barrio', '', '', $barrio->nombre);
+
+        return $this->barrios[$clave] = $barrio;
     }
 
     /**

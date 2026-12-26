@@ -132,4 +132,45 @@ class SincronizarClientesIspTest extends TestCase
         $this->assertSame('3101234567', $ana->telefono_1);
         $this->assertSame('3207654321', $ana->telefono_2);
     }
+
+    public function test_guarda_fecha_de_instalacion_y_crea_barrios_si_se_pide(): void
+    {
+        $this->servicio('TV-0001', '111', 'CL 1');
+
+        $fila = [...$this->fila(2, '111', 'CL 1'), 'fecha_instalacion' => '2024-03-15'];
+        $nuevo = [...$this->fila(3, '777', 'CL 7'), 'barrio' => 'Serranías', 'fecha_instalacion' => '2026-12-01'];
+
+        $ruta = tempnam(sys_get_temp_dir(), 'sync').'.json';
+        file_put_contents($ruta, json_encode(['isp' => 'Net Bell', 'crear_barrios' => true, 'filas' => [$fila, $nuevo]]));
+
+        $this->artisan('clientes:sincronizar', ['archivo' => $ruta, '--aplicar' => true])->assertSuccessful();
+
+        $this->assertSame('2024-03-15', Cliente::where('codigo_cliente', 'TV-0001')->first()->fecha_instalacion->format('Y-m-d'));
+
+        $barrio = Barrio::where('isp_id', $this->isp->id)->where('nombre', 'Serranías')->firstOrFail();
+        $servicio = Titular::where('identificacion', '777')->firstOrFail()->clientes()->firstOrFail();
+        $this->assertSame($barrio->id, $servicio->barrio_id);
+        $this->assertSame('2026-12-01', $servicio->fecha_instalacion->format('Y-m-d'));
+    }
+
+    public function test_con_retirar_ausentes_en_false_no_toca_a_quien_no_esta(): void
+    {
+        $this->servicio('TV-0001', '111', 'CL 1');
+        $this->servicio('TV-0002', '222', 'CL 2');
+
+        $ruta = tempnam(sys_get_temp_dir(), 'sync').'.json';
+        file_put_contents($ruta, json_encode(['isp' => 'Net Bell', 'retirar_ausentes' => false, 'filas' => [$this->fila(2, '111', 'CL 1')]]));
+
+        $this->artisan('clientes:sincronizar', ['archivo' => $ruta, '--aplicar' => true])->assertSuccessful();
+
+        $this->assertSame($this->estado('Activo'), Cliente::where('codigo_cliente', 'TV-0002')->value('estado_id'));
+    }
+
+    public function test_sin_crear_barrios_un_barrio_desconocido_detiene_todo(): void
+    {
+        $nuevo = [...$this->fila(2, '777', 'CL 7'), 'barrio' => 'Serranías'];
+
+        $this->expectException(\RuntimeException::class);
+        $this->artisan('clientes:sincronizar', ['archivo' => $this->archivo([$nuevo]), '--aplicar' => true])->run();
+    }
 }
