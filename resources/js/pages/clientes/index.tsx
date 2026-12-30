@@ -221,6 +221,11 @@ function CopiarServicio({ titular, servicio }: { titular: Titular; servicio: Cli
 // desplegadas, scroll) al volver.
 const conservar = { preserveState: true, preserveScroll: true };
 
+// Lo que cambia al buscar, filtrar, ordenar o paginar. Los catálogos (barrios,
+// planes, estados...) ya están en la página: no se vuelven a pedir.
+const SOLO_LISTA = ['titulares', 'totalServicios', 'filtros', 'flash'];
+const conservarLista = { ...conservar, only: SOLO_LISTA };
+
 export default function ClientesIndex({
     titulares,
     totalServicios,
@@ -265,7 +270,7 @@ export default function ClientesIndex({
         tiposPlan,
     };
     const aplicarAvanzada = (nuevas: Condicion[]) =>
-        navegarConFiltros('/clientes', { ...filtros, avanzado: nuevas.length ? JSON.stringify(nuevas) : undefined });
+        navegarConFiltros('/clientes', { ...filtros, avanzado: nuevas.length ? JSON.stringify(nuevas) : undefined }, {}, { only: SOLO_LISTA });
 
     // --- Filas desplegadas (titulares con sus servicios visibles) ---
     // Todas empiezan cerradas, también al buscar; se abren con la flecha.
@@ -452,7 +457,7 @@ export default function ClientesIndex({
     // --- Filtros y orden ---
     // Empaqueta los filtros en el parámetro opaco ?f= (helper compartido).
     const navegar = (nuevos: Filtros, extra: Record<string, string> = {}, opts: Record<string, unknown> = {}) =>
-        navegarConFiltros('/clientes', { ...nuevos }, extra, opts);
+        navegarConFiltros('/clientes', { ...nuevos }, extra, { only: SOLO_LISTA, ...opts });
 
     const buscar = (e: FormEvent) => {
         e.preventDefault();
@@ -487,7 +492,7 @@ export default function ClientesIndex({
     // --- Acciones sobre un servicio ---
     const eliminar = (c: Cliente) => {
         if (confirm(`¿Eliminar el servicio "${c.codigo_cliente}"?`)) {
-            router.delete(`/clientes/${c.hashid}`, conservar);
+            router.delete(`/clientes/${c.hashid}`, conservarLista);
         }
     };
 
@@ -495,9 +500,9 @@ export default function ClientesIndex({
         if (c.facturable) {
             const motivo = prompt('Motivo para marcar como NO facturable:');
             if (motivo === null) return;
-            router.patch(`/clientes/${c.hashid}/facturable`, { facturable: false, motivo_no_facturable: motivo }, conservar);
+            router.patch(`/clientes/${c.hashid}/facturable`, { facturable: false, motivo_no_facturable: motivo }, conservarLista);
         } else {
-            router.patch(`/clientes/${c.hashid}/facturable`, { facturable: true }, conservar);
+            router.patch(`/clientes/${c.hashid}/facturable`, { facturable: true }, conservarLista);
         }
     };
 
@@ -522,7 +527,7 @@ export default function ClientesIndex({
         if (!destino) return;
         // Retirar es una decisión mayor: se confirma antes.
         if (destino === 'Retirado' && !confirm(`¿Retirar el servicio ${c.codigo_cliente}?`)) return;
-        router.patch(`/clientes/${c.hashid}/estado`, {}, conservar);
+        router.patch(`/clientes/${c.hashid}/estado`, {}, conservarLista);
     };
 
     const mergedErrors = { ...errors, ...clientErrors };
@@ -964,7 +969,7 @@ export default function ClientesIndex({
                     <p className="text-muted-foreground text-sm">
                         {titulares.total} {titulares.total === 1 ? 'titular' : 'titulares'} en total
                     </p>
-                    <Pagination links={titulares.links} />
+                    <Pagination links={titulares.links} only={SOLO_LISTA} />
                 </div>
             </div>
 

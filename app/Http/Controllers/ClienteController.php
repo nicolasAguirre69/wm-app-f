@@ -50,29 +50,35 @@ class ClienteController extends Controller
         // Los filtros llegan empaquetados en el parámetro opaco ?f= (base64).
         $filtros = $this->filtrosDe($request, ['search', 'sort', 'direction', 'isp_id', 'facturable', 'estado', 'puerto', 'avanzado']);
 
-        // Lista de titulares (personas), cada uno con sus servicios.
-        ['titulares' => $titulares, 'totalServicios' => $totalServicios] = $this->clienteService->listar($filtros);
+        // Lista de titulares (personas), cada uno con sus servicios. Se consulta
+        // una sola vez y solo si la petición la necesita: las props van como
+        // funciones, e Inertia no ejecuta las que no se piden (p. ej. al abrir
+        // comentarios, o los catálogos al buscar y cambiar de página).
+        $listado = null;
+        $listar = function () use (&$listado, $filtros): array {
+            return $listado ??= $this->clienteService->listar($filtros);
+        };
 
         return Inertia::render('clientes/index', [
-            'titulares' => $titulares,
-            'totalServicios' => $totalServicios,
+            'titulares' => fn () => $listar()['titulares'],
+            'totalServicios' => fn () => $listar()['totalServicios'],
             'filtros' => $filtros,
             // Nombres de estado disponibles para filtrar (solo los marcados).
-            'estadosFiltro' => EstadoCliente::where('en_estadisticas', true)
+            'estadosFiltro' => fn () => EstadoCliente::where('en_estadisticas', true)
                 ->orderBy('nombre')->pluck('nombre')->unique()->values(),
             // Solo el Super Admin recibe la lista de ISPs para filtrar.
-            'isps' => $request->user()->is_super_admin
+            'isps' => fn () => $request->user()->is_super_admin
                 ? \App\Models\Isp::orderBy('nombre')->get(['id', 'nombre'])
                 : null,
             // Comentarios del cliente solicitado (carga bajo demanda).
-            'comentarios' => $this->comentariosDe($request),
+            'comentarios' => fn () => $this->comentariosDe($request),
             'puedeFacturacion' => $request->user()->puedeVerFacturacion(),
             // Puerto alquilado (filtro y columna): Super Admin o usuarios de la ISP principal.
             'muestraPuerto' => $request->user()->is_super_admin || (bool) $request->user()->isp?->esPrincipal(),
             // Tickets de soporte: se crean desde las opciones de cada servicio.
-            'tickets' => $this->catalogosTickets($request),
+            'tickets' => fn () => $this->catalogosTickets($request),
             // Pagos y comprobantes: ISP del servicio que lo permiten (null: sin permiso).
-            'pagos' => $request->user()->can('viewAny', Pago::class)
+            'pagos' => fn () => $request->user()->can('viewAny', Pago::class)
                 ? ['isps' => $this->ispsConModulo()]
                 : null,
             ...$this->catalogos(),
@@ -386,7 +392,8 @@ class ClienteController extends Controller
     }
 
     /**
-     * Catálogos (por ISP) + enums para los formularios.
+     * Catálogos (por ISP) + enums para los formularios. Van como funciones para
+     * que solo se consulten al abrir la página, no en cada búsqueda o clic.
      *
      * @return array<string, mixed>
      */
@@ -394,11 +401,13 @@ class ClienteController extends Controller
     {
         return [
             // Ciudades es catálogo global.
-            'ciudades' => Ciudad::orderBy('nombre')->get(['id', 'nombre']),
+            'ciudades' => fn () => Ciudad::orderBy('nombre')->get(['id', 'nombre']),
             // Barrios/planes/estados llevan isp_id: el frontend los acota a la
             // ISP del cliente que se edita (relevante para el Super Admin).
-            'barrios' => Barrio::orderBy('nombre')->get(['id', 'nombre', 'ciudad_id', 'isp_id']),
-            'planes' => Plan::with(['tipoPlan', 'tipoServicio'])->get()->map(fn (Plan $p) => [
+            'barrios' => fn () => Barrio::orderBy('nombre')->get(['id', 'nombre', 'ciudad_id', 'isp_id'])
+                // Sin el hashid: el formulario no lo usa y calcularlo cuesta en listas largas.
+                ->each->setAppends([]),
+            'planes' => fn () => Plan::with(['tipoPlan', 'tipoServicio'])->get()->map(fn (Plan $p) => [
                 'id' => $p->id,
                 'isp_id' => $p->isp_id,
                 'nombre' => trim(
@@ -406,16 +415,16 @@ class ClienteController extends Controller
                     .($p->cantidad ? ' - '.$p->cantidad.'Mbps' : '')
                 ),
             ]),
-            'estados' => EstadoCliente::orderBy('nombre')->get(['id', 'nombre', 'isp_id']),
+            'estados' => fn () => EstadoCliente::orderBy('nombre')->get(['id', 'nombre', 'isp_id']),
             // ISP principales: en las demás (ISP cliente) el plan de TV se asigna solo.
-            'ispsPrincipales' => \App\Models\Isp::where('tipo', \App\Enums\TipoIsp::Principal->value)->pluck('id')->map(fn ($id) => (int) $id),
+            'ispsPrincipales' => fn () => \App\Models\Isp::where('tipo', \App\Enums\TipoIsp::Principal->value)->pluck('id')->map(fn ($id) => (int) $id),
             // ISP que eligen el plan de cada cliente (principal + "Gestión completa").
-            'ispsPlanesPropios' => \App\Models\Isp::where('tipo', \App\Enums\TipoIsp::Principal->value)
+            'ispsPlanesPropios' => fn () => \App\Models\Isp::where('tipo', \App\Enums\TipoIsp::Principal->value)
                 ->orWhere('categoria', \App\Enums\CategoriaIsp::GestionCompleta->value)->pluck('id')->map(fn ($id) => (int) $id),
             'tiposIdentificacion' => TipoIdentificacion::opciones(),
             'tiposContribuyente' => TipoContribuyente::opciones(),
             // Búsqueda avanzada: tipos de plan (catálogo global).
-            'tiposPlan' => \App\Models\TipoPlan::orderBy('nombre')->get(['id', 'nombre']),
+            'tiposPlan' => fn () => \App\Models\TipoPlan::orderBy('nombre')->get(['id', 'nombre']),
         ];
     }
 }
