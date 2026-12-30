@@ -492,6 +492,38 @@ class MultiTenantTest extends TestCase
         $this->assertNotContains('222', $ids);
     }
 
+    public function test_exportar_facturacion_usa_los_correos_definidos_por_isp(): void
+    {
+        // Las ISP 4 y 6 tienen correo fijo; la 5 representa a las demás.
+        $isps = [];
+        while (! isset($isps[6])) {
+            $ctx = $this->crearIspCompleto('ISP '.(count($isps) + 1));
+            $isps[$ctx['isp']->id] = $ctx;
+        }
+
+        foreach ([4, 5, 6] as $id) {
+            $this->crearCliente($isps[$id], 'V-1', "{$id}01")->update(['facturable' => true]);
+
+            $conCorreo = $this->crearCliente($isps[$id], 'C-1', "{$id}02");
+            $conCorreo->update(['facturable' => true]);
+            $conCorreo->titular->update(['correo' => 'propio@test.com']);
+        }
+
+        $json = $this->actingAs($this->crearSuperAdmin($isps[5]['isp']->id))
+            ->get('/clientes/exportar-facturacion')
+            ->assertOk()
+            ->getContent();
+
+        $correos = array_column(json_decode($json, true), 'clienteCorreo', 'clienteIdentificacion');
+
+        $this->assertSame('netbel.internet@gmail.com', $correos['401']);
+        $this->assertSame('netbel.internet@gmail.com', $correos['402']);
+        $this->assertSame('facturacion@webmastercolombia.net', $correos['501']);
+        $this->assertSame('propio@test.com', $correos['502']);
+        $this->assertSame('colcableoficina12@gmail.com', $correos['601']);
+        $this->assertSame('colcableoficina12@gmail.com', $correos['602']);
+    }
+
     public function test_solo_las_isp_de_gestion_completa_administran_planes(): void
     {
         $a = $this->crearIspCompleto('ISP A'); // Solo TV por defecto

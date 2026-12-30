@@ -27,6 +27,18 @@ use Inertia\Response as InertiaResponse;
 
 class ClienteController extends Controller
 {
+    /**
+     * Archivo de facturación: ISP (por ID) cuyos clientes van TODOS con el
+     * correo de la ISP, aunque el cliente tenga uno propio.
+     */
+    private const CORREOS_FACTURACION_ISP = [
+        4 => 'netbel.internet@gmail.com',
+        6 => 'colcableoficina12@gmail.com',
+    ];
+
+    /** Archivo de facturación: correo para clientes sin correo de las demás ISP. */
+    private const CORREO_FACTURACION_DEFECTO = 'facturacion@webmastercolombia.net';
+
     public function __construct(private ClienteService $clienteService)
     {
     }
@@ -236,7 +248,7 @@ class ClienteController extends Controller
             'clienteNombres' => trim($c->primer_nombre.' '.($c->segundo_nombre ?? '')),
             'clienteApellidos' => trim($c->primer_apellido.' '.($c->segundo_apellido ?? '')),
             'clienteTelefono' => $c->telefono_1,
-            'clienteCorreo' => $c->correo ?? '',
+            'clienteCorreo' => $this->correoFacturacion($c),
             'clienteBarrio' => $c->barrio?->nombre ?? '',
             'clienteDireccion' => $c->direccion,
             'codigoMunicipioCliente' => $c->barrio?->ciudad?->codigo_dane ?? '',
@@ -250,6 +262,17 @@ class ClienteController extends Controller
             'Content-Type' => 'text/plain; charset=utf-8',
             'Content-Disposition' => 'attachment; filename="'.$nombre.'"',
         ]);
+    }
+
+    /**
+     * Correo que va en el archivo de facturación: el fijo de la ISP si lo
+     * tiene; si no, el del cliente; y si está vacío, el de Web Master. Solo
+     * afecta al archivo: no cambia el correo guardado del cliente.
+     */
+    private function correoFacturacion(Cliente $cliente): string
+    {
+        return self::CORREOS_FACTURACION_ISP[(int) $cliente->isp_id]
+            ?? (trim((string) $cliente->correo) ?: self::CORREO_FACTURACION_DEFECTO);
     }
 
     /**
